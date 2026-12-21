@@ -1,7 +1,7 @@
 import { getPostsByType } from "@/lib/markdown";
 import { ResearchCard } from "@/components/ResearchCard";
 import { ProjectCard } from "@/components/ProjectCard";
-import { ArrowRight, Github, Linkedin, Terminal, BookOpen } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Github, Linkedin, Terminal, BookOpen, ShieldCheck } from "lucide-react";
 
 export default async function Home() {
   // Retrieve compiled filesystem publications
@@ -14,15 +14,33 @@ export default async function Home() {
       title: "Kai Autonomous Cybersecurity Agent Framework",
       technologies: ["Rust", "Python", "LLM Security", "Sandboxing", "Exploit Dev"],
       summary: "A high-performance autonomous agent framework built in Rust, engineered to execute offensive security diagnostics while maintaining rigid trust boundaries and sandboxed operation.",
-      githubUrl: "https://github.com/Av7danger",
-      demoUrl: "https://github.com/Av7danger",
     },
     {
       title: "Qwen3.5 Alignment Abliteration Research",
       technologies: ["PyTorch", "Transformer Lens", "Mechanistic Interpretability", "Activation Patching"],
       summary: "Abliterating alignment guardrails in Qwen3.5 via targeted weight modifications. Implementing activation patching to analyze representation steering and representation drift.",
-      githubUrl: "https://github.com/Av7danger",
-      demoUrl: "https://huggingface.co/AV07/Qwen3.5-abliteratedink",
+      demoUrl: "/research/qwen-alignment-abliteration",
+      demoLabel: "Read Write-up",
+    },
+  ];
+
+  // Published, publicly verifiable advisories credited to Av7danger
+  const disclosures = [
+    {
+      target: "Saltcorn",
+      severity: "Critical",
+      cvss: "9.3",
+      title: "Cross-tenant authorization bypass via malformed authority parsing",
+      id: "GHSA-2729-rgj2-rq44",
+      url: "https://github.com/saltcorn/saltcorn/security/advisories/GHSA-2729-rgj2-rq44",
+    },
+    {
+      target: "Beckn ONIX",
+      severity: "High",
+      cvss: "7.6",
+      title: "Server-side request forgery via dynamic Beckn routing",
+      id: "GHSA-mcqh-3fqc-c7cq",
+      url: "https://github.com/beckn/beckn-onix/security/advisories/GHSA-mcqh-3fqc-c7cq",
     },
   ];
 
@@ -85,7 +103,7 @@ export default async function Home() {
         <div className="pt-3 pl-1 flex items-center gap-1.5 font-mono text-[10px] text-neutral-500 select-none mb-10">
           <a href="/resume" className="hover:text-neutral-300 transition-colors">View Resume</a>
           <span className="text-neutral-700">·</span>
-          <a href="/resume" className="hover:text-neutral-300 transition-colors">Download CV</a>
+          <a href="/contact" className="hover:text-neutral-300 transition-colors">Engagements</a>
         </div>
 
         {/* 1.1 ACTIVE LAB RESEARCH TOPICS TAPE */}
@@ -118,6 +136,52 @@ export default async function Home() {
               <span>agent memory poisoning</span>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* 1.5 VERIFIED DISCLOSURES */}
+      <section className="space-y-6">
+        <div className="flex items-end justify-between border-b border-neutral-900 pb-3">
+          <h2 className="text-xl font-bold tracking-tight text-white font-display flex items-center gap-2">
+            <ShieldCheck className="w-5 h-5 text-amber-500/80" />
+            <span>Published Advisories</span>
+          </h2>
+          <span className="font-mono text-[10px] uppercase tracking-widest text-neutral-500">
+            GitHub Security Advisories
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {disclosures.map((d) => (
+            <a
+              key={d.id}
+              href={d.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group p-6 sm:p-7 border border-neutral-900 bg-[#030303] hover:border-neutral-700/80 transition-colors rounded-sm flex flex-col justify-between"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-neutral-500">{d.target}</span>
+                  <span
+                    className={`text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-sm border ${
+                      d.severity === "Critical"
+                        ? "text-red-300 border-red-500/30 bg-red-500/10"
+                        : "text-amber-300 border-amber-500/30 bg-amber-500/10"
+                    }`}
+                  >
+                    {d.severity} · CVSS {d.cvss}
+                  </span>
+                </div>
+                <h3 className="text-base font-semibold text-neutral-100 group-hover:text-white transition-colors font-display leading-snug">
+                  {d.title}
+                </h3>
+              </div>
+              <div className="mt-6 flex items-center justify-between font-mono text-[11px] text-neutral-500 group-hover:text-neutral-300 transition-colors">
+                <span>{d.id}</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </div>
+            </a>
+          ))}
         </div>
       </section>
 
@@ -173,8 +237,8 @@ export default async function Home() {
               title={project.title}
               technologies={project.technologies}
               summary={project.summary}
-              githubUrl={project.githubUrl}
               demoUrl={project.demoUrl}
+              demoLabel={project.demoLabel}
             />
           ))}
         </div>

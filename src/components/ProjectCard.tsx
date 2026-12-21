@@ -1,14 +1,15 @@
-import { Github, ExternalLink, Cpu } from "lucide-react";
+import { Github, ExternalLink, Cpu, Lock } from "lucide-react";
 
 interface ProjectCardProps {
   title: string;
   technologies: string[];
   summary: string;
-  githubUrl: string;
+  githubUrl?: string;
   demoUrl?: string;
+  demoLabel?: string;
 }
 
-export function ProjectCard({ title, technologies, summary, githubUrl, demoUrl }: ProjectCardProps) {
+export function ProjectCard({ title, technologies, summary, githubUrl, demoUrl, demoLabel = "Technical Demo" }: ProjectCardProps) {
   return (
     <div className="group border border-neutral-900 bg-[#030303] hover:border-neutral-700/80 transition-all duration-300 p-6 rounded-sm flex flex-col justify-between h-full">
       <div>
@@ -44,25 +45,32 @@ export function ProjectCard({ title, technologies, summary, githubUrl, demoUrl }
 
         {/* Action button grids */}
         <div className="flex items-center gap-3 border-t border-neutral-900 pt-4 font-mono text-xs">
-          <a
-            href={githubUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-1.5 text-neutral-400 hover:text-white transition-colors py-1.5 px-3 border border-neutral-800 rounded-sm bg-[#0a0a0a]"
-          >
-            <Github className="w-3.5 h-3.5" />
-            <span>Repository</span>
-          </a>
+          {githubUrl ? (
+            <a
+              href={githubUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 text-neutral-400 hover:text-white transition-colors py-1.5 px-3 border border-neutral-800 rounded-sm bg-[#0a0a0a]"
+            >
+              <Github className="w-3.5 h-3.5" />
+              <span>Repository</span>
+            </a>
+          ) : (
+            <span className="flex items-center gap-1.5 text-neutral-500 py-1.5 px-3 border border-neutral-900 rounded-sm bg-[#0a0a0a] cursor-default">
+              <Lock className="w-3.5 h-3.5" />
+              <span>Private Research</span>
+            </span>
+          )}
           
           {demoUrl && (
             <a
               href={demoUrl}
-              target="_blank"
+              target={demoUrl.startsWith("/") ? undefined : "_blank"}
               rel="noopener noreferrer"
               className="flex items-center gap-1.5 text-neutral-300 hover:text-white transition-colors py-1.5 px-3 border border-neutral-800 rounded-sm bg-neutral-900/60 font-semibold"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span>Technical Demo</span>
+              <span>{demoLabel}</span>
             </a>
           )}
         </div>

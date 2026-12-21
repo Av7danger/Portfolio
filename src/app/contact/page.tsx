@@ -52,6 +52,39 @@ export default function Contact() {
         </p>
       </section>
 
+      {/* Engagements & disclosures */}
+      <section className="space-y-4">
+        <h2 className="text-[10px] text-neutral-500 font-mono uppercase tracking-wider border-b border-neutral-900 pb-2">
+          Engagements
+        </h2>
+        <div className="text-neutral-300 space-y-3 leading-relaxed font-sans text-[15px]">
+          <p>
+            I take on a limited number of independent security engagements: whitebox source-code audits with variant analysis, web and API penetration tests, and security assessments of LLM, RAG and agent-based systems.
+          </p>
+          <p className="text-neutral-400">
+            Every engagement starts with a written scope and authorisation. Nothing is tested before it is signed. Reports include reproduction steps, impact and remediation, followed by a retest.
+          </p>
+        </div>
+        <h2 className="text-[10px] text-neutral-500 font-mono uppercase tracking-wider border-b border-neutral-900 pb-2 pt-4">
+          Selected disclosures
+        </h2>
+        <ul className="font-mono text-xs sm:text-[13px] text-neutral-300 space-y-2">
+          {[
+            ["Saltcorn", "Critical (9.3): cross-tenant authorization bypass, GHSA-2729-rgj2-rq44"],
+            ["Beckn ONIX", "High (7.6): SSRF via dynamic routing, GHSA-mcqh-3fqc-c7cq"],
+            ["MLflow", "Deserialization to RCE, coordinated disclosure"],
+            ["LlamaIndex", "SQL injection via incomplete remediation (variant analysis)"],
+            ["Ollama", "GGUF model-parser denial of service"],
+            ["Pentathon 2025", "Top 350 of 24,500+"],
+          ].map(([target, detail]) => (
+            <li key={target} className="flex flex-wrap gap-x-3 border-b border-neutral-900/60 pb-2">
+              <span className="text-white">{target}</span>
+              <span className="text-neutral-500">{detail}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
       {/* Grid of contact coordinates */}
       <section className="space-y-4">
         {contacts.map((contact) => (
@@ -91,7 +124,7 @@ export default function Contact() {
                 Hugging Face (Model Weights)
               </div>
               <a 
-                href="https://huggingface.co/AV07/Qwen3.5-abliteratedink"
+                href="https://huggingface.co/AV07"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-neutral-200 hover:text-white transition-colors hover:underline mt-0.5 block"
@@ -101,7 +134,7 @@ export default function Contact() {
             </div>
           </div>
           <a 
-            href="https://huggingface.co/AV07/Qwen3.5-abliteratedink" 
+            href="https://huggingface.co/AV07" 
             target="_blank" 
             rel="noopener noreferrer"
             className="text-neutral-500 hover:text-neutral-300 mr-2"

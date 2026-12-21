@@ -6,7 +6,7 @@ export default function Projects() {
       title: "SecNode API Pentester",
       description: "AI-augmented, schema-driven API penetration testing framework focused on autonomous reconnaissance, structured vulnerability discovery, and agentic security workflows. Built around OpenAPI ingestion, multi-stage analysis pipelines, and concurrent testing infrastructure.",
       tags: ["AI Security", "API Security", "Agent Systems", "Python", "OpenAPI", "Offensive Security"],
-      githubUrl: "https://github.com/SecNode/API-PENTESTER",
+      githubUrl: "https://github.com/Av7danger/API-PENTESTER",
       isPrivate: false,
     },
     {
@@ -19,8 +19,7 @@ export default function Projects() {
       title: "OpenSchema",
       description: "Synthetic dataset generation tooling focused on producing realistic structured data for experimentation, testing pipelines, and AI-oriented workflows.",
       tags: ["Synthetic Data", "AI Infrastructure", "Python", "Data Generation"],
-      githubUrl: "https://github.com/Av7danger/OpenSchema",
-      isPrivate: false,
+      isPrivate: true,
     },
     {
       title: "PurgeProof",

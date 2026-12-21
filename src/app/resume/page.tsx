@@ -20,7 +20,8 @@ export default function ResumePage() {
       period: "2024 — Present",
       bullets: [
         "Isolated safety-refusal representation subspaces in Qwen-3.5 residual stream layers; coordinate-disclosed low-rank abliteration techniques with zero capability degradation.",
-        "Discovered and patched CVE-2026-40281 (Critical CVSS 9.8 container socket escape / RCE) in autonomous agent orchestration frameworks via coordinated vulnerability disclosures.",
+        "Reported a Critical (CVSS 9.3) cross-tenant authorization bypass in Saltcorn via malformed authority parsing and missing session-tenant binding (GHSA-2729-rgj2-rq44).",
+        "Reported a High (CVSS 7.6) server-side request forgery in Beckn ONIX via dynamic routing (GHSA-mcqh-3fqc-c7cq).",
         "Identified and securely reported high-severity XML Entity Expansion / Billion Laughs vulnerabilities to NASA's Vulnerability Disclosure Program via Bugcrowd."
       ]
     }
@@ -45,12 +46,12 @@ export default function ResumePage() {
     {
       name: "SecNode API Pentester",
       desc: "AI-augmented schema-driven microservices auditor focused on automated OpenAPI ingestion, multi-stage fuzzing pipelines, and authorization-bypass discovery.",
-      url: "https://github.com/SecNode/API-PENTESTER"
+      url: "https://github.com/Av7danger/API-PENTESTER"
     },
     {
       name: "Kai Agent Framework",
       desc: "High-performance Rust-based defensive scanner executing offensive vulnerability assessments inside strict eBPF containment boundaries.",
-      url: "https://github.com/Av7danger"
+      url: "/projects"
     },
     {
       name: "PurgeProof",

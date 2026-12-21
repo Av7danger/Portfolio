@@ -52,7 +52,7 @@ export function Footer() {
             <Mail className="w-4 h-4" />
           </a>
           <a
-            href="https://huggingface.co/AV07/Qwen3.5-abliteratedink"
+            href="https://huggingface.co/AV07"
             target="_blank"
             rel="noopener noreferrer"
             className="hover:text-neutral-300 transition-colors text-xs font-bold font-mono tracking-tighter"
