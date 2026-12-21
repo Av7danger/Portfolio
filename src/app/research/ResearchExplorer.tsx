@@ -15,7 +15,8 @@ const categories = [
   "Authority Canonicalization Failures",
   "Delegation Collapse",
   "Runtime Identity Desynchronization",
-  "Policy Attachment Drift"
+  "Policy Attachment Drift",
+  "Federated Protocol Trust"
 ];
 
 const categoryDescriptions: Record<string, string> = {
@@ -24,7 +25,8 @@ const categoryDescriptions: Record<string, string> = {
   "Authority Canonicalization Failures": "Exploiting parser differentials and canonicalization mismatches between validation authorities and parsing runtimes.",
   "Delegation Collapse": "Investigating privilege cascades and boundary leaks when trust is dynamically delegated to autonomous agent tool-execution systems.",
   "Runtime Identity Desynchronization": "Isolating race conditions and structural logical failures that desynchronize identity profiles across tenant boundaries.",
-  "Policy Attachment Drift": "Mapping activation-state anomalies where static security policies fail to attach coherently to dynamic LLM memory streams."
+  "Policy Attachment Drift": "Mapping activation-state anomalies where static security policies fail to attach coherently to dynamic LLM memory streams.",
+  "Federated Protocol Trust": "Tracing how addressing and identity fields carried inside federated protocol messages get promoted from data into trusted capabilities such as outbound routing."
 };
 
 export function ResearchExplorer({ initialPosts }: ResearchExplorerProps) {
