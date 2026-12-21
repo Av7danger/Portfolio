@@ -1,0 +1,76 @@
+---
+title: "Identity Must Be Derived Once: What Two Advisories Teach About Trust Boundaries"
+description: "A cross-tenant bypass in Saltcorn and an SSRF in Beckn ONIX look unrelated. Underneath, both are the same mistake: a security-critical fact derived from attacker-shaped input, then trusted downstream without being re-asserted. Notes on hunting the class instead of the bug."
+date: "2026-12-21"
+category: "Methodology"
+tags: ["methodology", "variant-analysis", "trust-boundaries", "whitebox", "multi-tenancy", "ssrf"]
+readingTime: "6 min read"
+featured: true
+draft: false
+---
+
+This year two of my reports became published advisories:
+
+- **Saltcorn**, Critical (9.3): a cross-tenant authorization bypass driven by a malformed `Host` header. [Write-up](/research/saltcorn-cross-tenant-authority-drift).
+- **Beckn ONIX**, High (7.6): server-side request forgery through protocol routing fields. [Write-up](/research/beckn-onix-dynamic-routing-ssrf).
+
+One is a multi-tenancy bug in a Node.js platform. The other is an outbound-request bug in a Go protocol gateway. Different languages, different domains, different CWEs.
+
+They are the same bug.
+
+## The shared shape
+
+In both cases:
+
+1. A **security-critical fact** is derived from the request.
+   - Saltcorn: *which tenant is this?*, derived from the authority.
+   - ONIX: *where should this go?*, derived from a message field.
+2. The derivation uses a function that checks **syntax, not policy**.
+   - Express produced *a* subdomain list from an ambiguous `Host`.
+   - `url.Parse` produced *a* URL from any address, including loopback.
+3. Downstream code **trusts the derived fact** without re-asserting it.
+   - No `req.user.tenant === schema` check.
+   - No destination check before the proxy connects.
+
+```mermaid
+graph LR
+    In([Attacker-shaped input]) --> Derive[Derive a security fact<br/>tenant / destination]
+    Derive --> Syntax[Syntax-only check]
+    Syntax --> Use[Downstream trust]
+    Use --> Out([Isolation or network boundary crossed])
+    Derive -.->|missing| Reassert[Re-assert at the decision point]
+
+    classDef default fill:#09090b,stroke:#27272a,color:#e4e4e7;
+    classDef danger fill:#1a0f0f,stroke:#ef4444,color:#f87171;
+    classDef ok fill:#0b1410,stroke:#22c55e,color:#bbf7d0;
+    class Out danger;
+    class Reassert ok;
+```
+
+Once you see this shape, you stop asking "is there input validation here?" and start asking a sharper question:
+
+> Where is this identity *derived*, how many places derive it, and does every consumer re-check it?
+
+## Why "find the class" beats "find the bug"
+
+Fixing an instance is cheap. Fixing a class requires someone to name it. Most of my findings this year came from the same loop:
+
+1. **Find one confirmed instance.** Often someone else's. A patched advisory or a security commit is a free, verified example of a mistake the codebase is capable of.
+2. **Write the invariant the fix enforces.** For a tenancy fix it might be "tenant is bound before auth". For an SSRF fix, "destinations are resolved and checked before connecting".
+3. **Search for every other place the invariant should hold.** Parallel handlers, sibling modules, other routing types, other storage backends.
+4. **Check the fix itself.** Incomplete remediation, where a fix lands in one code path and its twin is left behind, is one of the most reliable sources of real bugs. My [LlamaIndex write-up](/writing/incomplete-remediation-llamaindex) is an example.
+
+This is variant analysis, and it is the most leveraged hour in a code review.
+
+## A short checklist for builders
+
+If you run a multi-tenant or federated system, these four questions catch most of this class:
+
+- **Is identity derived exactly once?** If tenant, user, or destination is computed in two places, assume they will eventually disagree.
+- **Is the input canonicalized before derivation?** Ambiguous input (comma-separated hosts, mixed-case schemes, encoded dots, IPv6 tricks) must fail closed, not "parse somehow".
+- **Is the order right?** Scope first, then authenticate, then authorize. Never authenticate in a scope-less context.
+- **Is the invariant re-asserted where it matters?** One equality check at the authorization boundary turns a composition bug into a non-event.
+
+## On what is not here
+
+Some of my other work, on deserialization in ML model-loading paths and on model-file parsers, is still in coordinated disclosure. It will appear here once the maintainers have shipped fixes and published advisories. Until then, the only honest summary is that the same question, *where is trust derived, and is it re-checked?*, applies just as much to a model file as to a `Host` header.

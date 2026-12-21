@@ -1,0 +1,178 @@
+---
+title: "From Host Drift to Tenant Breakout: A Cross-Tenant Authorization Bypass in Saltcorn"
+description: "A case study in authority canonicalization failure. A malformed Host header, global session authentication ordered before tenant binding, and a missing tenant-session consistency check combine into unauthenticated cross-tenant access in a multi-tenant application platform (GHSA-2729-rgj2-rq44, CVSS 9.3)."
+date: "2026-12-21"
+lastUpdated: "2026-12-21"
+category: "Multi-Tenant Isolation"
+tags: ["multi-tenancy", "authority-drift", "host-header", "authorization", "express", "case-study"]
+readingTime: "11 min read"
+featured: true
+draft: false
+status: "Published"
+---
+
+## Abstract
+
+Multi-tenant platforms make a promise that is easy to state and hard to keep: one tenant can never act inside another tenant's data. In practice that promise rests on a chain of small decisions about which tenant a request belongs to, who the caller is, and in what order those two facts are established.
+
+This paper documents a Critical-severity break in that chain in **Saltcorn**, an open-source no-code application platform with first-class multi-tenancy. Three independent weaknesses, each unremarkable on its own, compose into a full isolation failure:
+
+1. tenant identity is derived from request authority that the framework and the application interpret differently;
+2. sessions are authenticated globally *before* the tenant is bound;
+3. authorization never re-checks that the authenticated principal belongs to the tenant the request is now executing in.
+
+The result was unauthenticated cross-tenant file disclosure, cross-tenant API data access and, under common configuration, the ability to create persistent accounts inside a victim tenant. The issue was coordinated with the maintainers and published as **GHSA-2729-rgj2-rq44** (CVSS 3.1: 9.3, `AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:L/A:N`). It is fixed in `@saltcorn/server` 1.5.9 and 1.6.0.
+
+> [!IMPORTANT]
+> **Core Insight**
+> Tenant isolation is not a property of any single check. It is a property of the *ordering* and *agreement* of every layer that touches identity. When two layers disagree about who the tenant is, the attacker gets to pick which answer is used.
+
+---
+
+## 1. Background: Authority as a Tenant Selector
+
+This work is a concrete instance of the failure class described in [Authority Canonicalization & Identity Confusion in Modern Reverse Proxies](/research/authority-canonicalization). In that paper the central claim is that request authority (the HTTP `Host` header, or `:authority` in HTTP/2) has quietly become a *security primitive*: it selects routing, policy, and in multi-tenant systems, the tenant itself.
+
+Saltcorn follows a common pattern. Each tenant lives in its own database schema, and the tenant for a request is derived from the subdomain:
+
+```text
+acme.example.com   ->  schema "acme"
+globex.example.com ->  schema "globex"
+```
+
+The application resolves this in `get_tenant_from_req()` using Express's `req.subdomains`, then executes the request inside that schema with `db.runWithTenant(tenant)`.
+
+That design is sound *if and only if* every layer agrees on what the authority is. The vulnerability lives in the places where they do not.
+
+---
+
+## 2. The Three Failures
+
+### 2.1 Interpretation conflict in authority parsing (CWE-436)
+
+HTTP gives a single request a single authority. Nothing in the transport prevents a client from sending an authority value that is syntactically ambiguous, for example a comma-separated list:
+
+```http
+Host: admin.localhost,attacker.com
+```
+
+A strict parser rejects this. Express does not. Its hostname and subdomain derivation produce a value, and Saltcorn's tenant resolution consumes the resulting `req.subdomains` array. Because the two layers do not share a single canonical interpretation of the malformed authority, the derived subdomain array is malformed too, and tenant selection lands on a tenant the attacker chose rather than the one the connection legitimately addresses.
+
+This is the essence of an **interpretation conflict**: no individual component is "wrong" by its own rules, but the system as a whole has two answers to "which tenant is this?"
+
+### 2.2 Authentication before tenant binding
+
+The second failure is about order. In the affected versions, the middleware chain authenticated the caller globally and only afterwards bound the tenant:
+
+```text
+passport.authenticate(["jwt", "session"])
+        BEFORE
+setTenant()
+```
+
+Authentication therefore answered "is this a valid session?" without answering "valid *for which tenant*?" Once a request is authenticated, it can still have its execution context moved to a different tenant by the authority confusion above, and it carries its already-authenticated state with it.
+
+### 2.3 No tenant/session consistency check (CWE-639, CWE-863)
+
+The final guard that could have contained the first two failures is a simple invariant: the principal's tenant must equal the schema the request is executing in.
+
+```js
+req.user.tenant === db.getTenantSchema()
+```
+
+Authorization in the affected versions validated the user's role but did not consistently enforce this invariant. A request executing inside a victim schema could therefore be trusted on the strength of state that belonged to a different tenant, or fall through to fallback authorization paths.
+
+### 2.4 The full request path
+
+```mermaid
+sequenceDiagram
+    participant A as Unauthenticated attacker
+    participant E as Express (req.subdomains)
+    participant P as Passport (jwt, session)
+    participant T as setTenant()
+    participant H as Tenant-scoped handler
+    participant V as Victim tenant schema
+    A->>E: GET /files/download/secret.txt<br/>Host: admin.localhost,attacker.com
+    E->>P: authenticate globally (no tenant yet)
+    P-->>E: request passes, session state attached
+    E->>T: derive tenant from malformed subdomains
+    T->>V: db.runWithTenant(victim)
+    T->>H: execute handler inside victim schema
+    Note over H: role checked, but user.tenant is never compared with the schema
+    H->>V: read victim file
+    V-->>A: 200 OK + victim tenant's file
+```
+
+The diagram makes the composition visible: the attacker never defeats a single check. Each layer behaves correctly by its own rules, and the request walks between them.
+
+For a measured view of *why* a comma changes the derived subdomain list, see the companion lab paper, [Eleven Hosts, Four Parsers](/research/host-header-differential-atlas).
+
+---
+
+## 3. Composition: Why Three Mediums Make a Critical
+
+Each weakness alone is survivable:
+
+| Weakness | Alone | Combined |
+|---|---|---|
+| Ambiguous authority accepted | Odd routing, confusing logs | Attacker selects the execution tenant |
+| Auth before tenant binding | Authenticated but unscoped request | Auth state survives a tenant switch |
+| No tenant/session invariant | Latent, never reached | Nothing stops the cross-tenant request |
+
+Security reviews that grade findings one at a time tend to miss this shape. The interesting question is never only "is this check present?" but "**what happens to identity between this check and the next one?**"
+
+---
+
+## 4. Impact
+
+The minimal proof was an unauthenticated request with a drifted authority:
+
+```http
+GET /files/download/secret.txt HTTP/1.1
+Host: admin.localhost,attacker.com
+Connection: close
+```
+
+The request executed inside the victim tenant's context and returned the victim tenant's file with `200 OK`, without authentication. Confirmed impact in the research environment:
+
+- **Unauthenticated cross-tenant file disclosure.**
+- **Cross-tenant API data access** on table configurations that permit public writes.
+- **Persistent account creation in a victim tenant:** where `allow_signup` is enabled, `POST /auth/signup` under the same authority drift creates non-admin users (role 80) inside the victim's schema.
+- **Tenant execution-context confusion** generally, meaning any tenant-scoped handler could be reached under the wrong tenant.
+
+No reverse proxy was required. The ambiguity was reachable directly against the application server, which matters: many teams assume "our proxy normalizes Host" and stop there. Not every deployment has that proxy, and not every proxy normalizes the same way.
+
+---
+
+## 5. Remediation and Design Lessons
+
+The fix direction recommended in the advisory generalizes well beyond Saltcorn:
+
+1. **Reject ambiguous authority at the edge of the application.** Commas, multiple hosts and malformed syntax should fail closed *before* any identity is derived from them.
+2. **Bind the tenant before authenticating.** Establish *where* a request executes before deciding *who* is making it, so authentication is always scoped.
+3. **Enforce the tenant/principal invariant on every tenant-scoped access.** It is one line, and it is the line that turns a composition bug into a harmless anomaly.
+
+For architects of multi-tenant systems, the general rule is:
+
+> Derive tenant identity exactly once, from a canonicalized value, as early as possible, and re-assert it at every authorization decision.
+
+---
+
+## 6. Detection Notes for Defenders
+
+- Alert on `Host` values containing commas, whitespace or more than one hostname. Legitimate clients do not send them.
+- Log the resolved tenant *and* the authenticated principal's tenant side by side. A mismatch is a high-signal event.
+- Treat "authenticated but tenant-less" middleware stages as a code smell during review.
+
+---
+
+## Disclosure
+
+- **Advisory:** [GHSA-2729-rgj2-rq44](https://github.com/saltcorn/saltcorn/security/advisories/GHSA-2729-rgj2-rq44)
+- **Severity:** Critical, CVSS 3.1 9.3
+- **CWE:** CWE-863, CWE-436, CWE-639
+- **Affected:** `@saltcorn/server` up to and including 1.6.0-beta.1
+- **Fixed in:** 1.5.9 and 1.6.0
+- **Published:** 5 August 2026
+
+Thanks to the Saltcorn maintainers for a fast, collaborative fix.

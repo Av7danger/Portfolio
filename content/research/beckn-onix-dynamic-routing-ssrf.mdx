@@ -1,0 +1,133 @@
+---
+title: "When the Request Chooses Its Own Destination: SSRF in Beckn ONIX Dynamic Routing"
+description: "How a protocol gateway for India's open-network commerce stack turned request-supplied participant URIs into outbound proxy targets without destination validation, and what that teaches about trust boundaries in federated protocols (GHSA-mcqh-3fqc-c7cq, CVSS 7.6)."
+date: "2026-12-20"
+lastUpdated: "2026-12-20"
+category: "Protocol Gateway Security"
+tags: ["ssrf", "beckn", "open-networks", "go", "routing", "federated-protocols", "case-study"]
+readingTime: "9 min read"
+featured: true
+draft: false
+status: "Published"
+---
+
+## Abstract
+
+Federated protocols move trust decisions out of a single application and into the space *between* participants. The Beckn protocol, which underpins open-network commerce and mobility in India, is a clear example: buyer-side and seller-side applications (BAPs and BPPs) discover each other and exchange messages through gateways and adapters.
+
+**Beckn ONIX** is the reference adapter that routes these messages. This paper describes a server-side request forgery (SSRF) in its dynamic routing: participant endpoint URIs taken directly from the request body became outbound proxy destinations with no destination validation. An attacker who controls those fields can make ONIX send HTTP requests to arbitrary destinations reachable from the ONIX process, including loopback, private-network and link-local addresses.
+
+The issue was coordinated with the maintainers and published as **GHSA-mcqh-3fqc-c7cq** (CVSS 3.1: 7.6, `AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:L/A:L`). It is fixed in `beckn-onix` 1.9.5.
+
+> [!IMPORTANT]
+> **Core Insight**
+> In a federated protocol, a field that *describes* a participant is easily mistaken for a field that can be *trusted to address* that participant. The first is data. The second is a capability. The bug is the silent promotion from one to the other.
+
+---
+
+## 1. Background: How ONIX Routes
+
+ONIX supports two kinds of routing rule:
+
+- **Static routes** (`targetType: url`), where the destination is configured by the operator.
+- **Dynamic routes** (`targetType: bpp`, `bap`, `receiver` or `sender`), where the destination is resolved per request from Beckn message fields such as `context.bpp_uri`, `context.bap_uri`, `receiverUri` and `senderUri`.
+
+Dynamic routing is the convenient one, since the message already says who it is for, and it is enabled in the shipped routing configuration. That convenience is exactly where the trust boundary was crossed.
+
+---
+
+## 2. Root Cause
+
+The relevant flow runs through `Router.Route` and `handleProtocolMapping` in `pkg/plugin/implementation/router/router.go`, and the route step in `core/module/handler/step.go`.
+
+For dynamic target types, the request-supplied URI is parsed with Go's `url.Parse()` and returned directly as the outbound proxy destination. `url.Parse` is a *syntax* check, not a *policy* check: it will happily parse `http://127.0.0.1:8080/` or `http://169.254.169.254/`.
+
+Between parsing and proxying, nothing:
+
+- restricted the URI scheme;
+- checked the destination against expected or registry-known participant endpoints;
+- rejected loopback, RFC 1918 private ranges, link-local or cloud-metadata addresses;
+- applied any operator-configurable allowlist.
+
+Static `url` routes were not affected, because their destinations never come from the request.
+
+```mermaid
+graph TD
+    Msg([Beckn message from network participant]) --> Rule{Routing rule targetType}
+    Rule -->|url| Static[Operator-configured destination]
+    Rule -->|bpp / bap / receiver / sender| Field[Read context.bpp_uri, bap_uri,<br/>receiverUri or senderUri from request]
+    Field --> Parse[url.Parse: syntax only]
+    Parse --> Proxy[Outbound proxy target]
+    Static --> Proxy
+    Proxy --> Net{Where does it point?}
+    Net -->|registered participant| OK[Expected delivery]
+    Net -->|127.0.0.1, RFC 1918,<br/>169.254.169.254| SSRF([Internal request from ONIX])
+
+    classDef default fill:#09090b,stroke:#27272a,color:#e4e4e7;
+    classDef warning fill:#1c1917,stroke:#d97706,color:#f2f2f2;
+    classDef danger fill:#1a0f0f,stroke:#ef4444,color:#f87171;
+    classDef ok fill:#0b1410,stroke:#22c55e,color:#bbf7d0;
+    class Field,Parse warning;
+    class SSRF danger;
+    class OK,Static ok;
+```
+
+The missing control sits between `url.Parse` and the proxy: there is no step that asks whether the destination is one the operator ever intended to reach.
+
+---
+
+## 3. Impact
+
+The reproducible proof was a unit test (`TestPoC_SSRF_DynamicURINoAllowlist`) showing request-controlled routing fields accepted and converted into outbound proxy targets, including loopback and link-local style addresses.
+
+What that means in a real deployment depends on where ONIX runs and what it can reach, but the realistic outcomes are the classic SSRF set:
+
+- requests to **internal services** that trust the internal network;
+- requests to **cloud metadata endpoints**, a common route to credentials;
+- access to **management interfaces** bound to localhost;
+- generally, using ONIX as a pivot into a network the attacker cannot reach directly.
+
+The `PR:L` in the vector reflects that the attacker needs to be able to submit Beckn messages, which on an open network is a low bar by design.
+
+---
+
+## 4. Why Federated Protocols Are Prone to This
+
+SSRF in a single web app usually comes from a feature like "fetch this URL for me". In federated protocols it comes from something more structural: **the protocol's own addressing fields**.
+
+Three properties make this class recurring:
+
+1. **Addresses travel inside messages.** Participants announce where to reach them, so the gateway is constantly handed URLs by parties it does not control.
+2. **A registry exists, but is optional in the hot path.** Beckn has a registry of participants. A gateway that routes on the message field instead of the registry entry trades a lookup for an injection point.
+3. **"Internal" is ambiguous.** Adapters often run next to private services. A destination that is unreachable from the internet may be one hop away from the adapter.
+
+The defensive rule is the inverse of the bug:
+
+> A URL from a message may tell you *which* participant to contact. Only your own configuration, or a trusted registry, may tell you *where* that participant is.
+
+---
+
+## 5. Remediation
+
+The recommended fix direction:
+
+- **Validate destinations before proxying.** Resolve the hostname and check the resulting IP, not just the string.
+- **Allowlist participant endpoints**, ideally derived from the registry.
+- **Block loopback, RFC 1918, link-local, multicast and metadata ranges** by default, with explicit opt-in for lab setups.
+- **Restrict schemes** to `https` (and `http` only where explicitly configured).
+- **Prefer registry-derived endpoints** wherever the protocol allows.
+
+A subtle point for implementers: validating the *string* is not enough. DNS can resolve an innocent-looking hostname to a private IP, and redirects can move a request after validation. Validation has to happen at connect time, on the resolved address, and redirects have to be re-validated or disabled.
+
+---
+
+## Disclosure
+
+- **Advisory:** [GHSA-mcqh-3fqc-c7cq](https://github.com/beckn/beckn-onix/security/advisories/GHSA-mcqh-3fqc-c7cq)
+- **Severity:** High, CVSS 3.1 7.6
+- **CWE:** CWE-918 (Server-Side Request Forgery)
+- **Affected:** `github.com/beckn-one/beckn-onix` up to and including 1.9.4
+- **Fixed in:** 1.9.5
+- **Published:** 23 November 2026
+
+Thanks to the Beckn ONIX maintainers for the coordinated fix.

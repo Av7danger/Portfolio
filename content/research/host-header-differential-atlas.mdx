@@ -1,0 +1,169 @@
+---
+title: "Eleven Hosts, Four Parsers: A Differential Atlas of HTTP Authority Handling"
+description: "Lab measurements of how Express, Go net/http, Python http.server and the WHATWG URL parser interpret eleven ambiguous Host values. The same bytes produce different tenants, different hostnames and different accept/reject decisions, which is the raw material of authority-confusion bugs."
+date: "2026-12-21"
+lastUpdated: "2026-12-21"
+category: "Parser Differentials"
+tags: ["parser-differential", "host-header", "authority-drift", "express", "golang", "whatwg-url", "measurement"]
+readingTime: "10 min read"
+featured: true
+draft: false
+status: "Published"
+---
+
+## Abstract
+
+Authority-confusion bugs are usually explained after the fact, one vulnerability at a time. This paper takes the opposite approach: **measure the disagreement first**, then reason about which disagreements become vulnerabilities.
+
+I sent eleven ambiguous `Host` values, byte for byte, to four widely deployed HTTP parsing paths and recorded what each one believed the authority was. The disagreement is not marginal. For the same request:
+
+- Express derives a **tenant subdomain** that no other parser derives;
+- the WHATWG URL parser resolves one input to **an entirely different host**;
+- Go rejects inputs that Express and Python accept silently;
+- duplicate `Host` headers are rejected by one stack and silently collapsed by another.
+
+Every row where two layers disagree is a candidate for the class of bug I reported in Saltcorn ([GHSA-2729-rgj2-rq44](/research/saltcorn-cross-tenant-authority-drift)), where a malformed authority moved an unauthenticated request into another tenant's data.
+
+> [!IMPORTANT]
+> **Core Insight**
+> A parser differential only matters when two layers that disagree are *both* allowed to make a security decision. The atlas below shows where the disagreements are. Your architecture decides which of them are exploitable.
+
+---
+
+## 1. Method
+
+**Parsers under test**
+
+| Layer | Version | What was recorded |
+|---|---|---|
+| Express | 4.21.2 on Node.js 24.14.1 | `req.hostname`, `req.subdomains` (default offset 2) |
+| Go `net/http` | Go 1.24.5 | accept/reject, `r.Host`, `net.SplitHostPort`, dot-split labels |
+| Python `http.server` | CPython 3.14.3 | accept/reject, `Host` and all `Host` values |
+| WHATWG URL | Node.js 24.14.1 `URL` | `new URL("http://" + host + "/")` hostname |
+
+Each server listened on loopback only. Requests were written as raw bytes over a TCP socket, so no client library could normalize the header first. The WHATWG row models the very common pattern of rebuilding a URL from the `Host` header and trusting `.hostname`.
+
+```mermaid
+graph LR
+    Probe([Raw TCP probe]) -->|identical bytes| E[Express]
+    Probe -->|identical bytes| G[Go net/http]
+    Probe -->|identical bytes| P[Python http.server]
+    Probe -->|same string| W[WHATWG URL]
+    E --> Diff{{Compare derived authority}}
+    G --> Diff
+    P --> Diff
+    W --> Diff
+    Diff --> Atlas[(Differential atlas)]
+
+    classDef default fill:#09090b,stroke:#27272a,color:#e4e4e7;
+    classDef warning fill:#1c1917,stroke:#d97706,color:#f2f2f2;
+    class Diff warning;
+```
+
+---
+
+## 2. The Atlas
+
+`✗` means the request was rejected with `400`. Everything else was accepted with `200`.
+
+| Host value | Express `hostname` → `subdomains` | Go net/http | Python | WHATWG `hostname` |
+|---|---|---|---|---|
+| `admin.localhost,attacker.com` | as sent → **`["admin"]`** | accepted | accepted | as sent |
+| `admin.localhost, attacker.com` | as sent → `["admin"]` | ✗ | accepted | throws |
+| `admin.localhost@attacker.com` | as sent → **`["admin"]`** | ✗ | accepted | **`attacker.com`** |
+| `admin.localhost/evil` | as sent → `[]` | ✗ | accepted | `admin.localhost` |
+| `admin.localhost:3000:80` | `admin.localhost` → `[]` | accepted, port split fails | accepted | throws |
+| `admin%2elocalhost` | as sent → `[]` | accepted, one label | accepted | **`admin.localhost`** |
+| `ADMIN.LocalHost` | as sent → `[]` | accepted, case kept | accepted | `admin.localhost` |
+| `admin.localhost.` | as sent → `["admin"]` | accepted, empty last label | accepted | as sent |
+| `admin..localhost` | as sent → `["admin"]` | accepted, empty label | accepted | as sent |
+| `[::1]:3000` | `[::1]` → `[]` | accepted | accepted | `[::1]` |
+| Two `Host` headers | first value only | ✗ | first value, both visible | n/a |
+
+---
+
+## 3. Reading the Atlas
+
+### 3.1 The comma row: how a tenant appears from nowhere
+
+The well-formed `admin.localhost` yields `subdomains = []` in Express, because the default offset of 2 consumes both labels. Add a comma and a second host, and the result becomes `["admin"]`:
+
+```text
+"admin.localhost,attacker.com".split(".")
+  -> ["admin", "localhost,attacker", "com"]
+reverse, drop 2
+  -> ["admin"]
+```
+
+The comma glues two labels together, which shifts the offset arithmetic by one, and a tenant name falls out. Any application that selects a tenant from `req.subdomains` is now selecting it from attacker-controlled arithmetic. Go accepts the same bytes, and Python too, so there is no guarantee that an upstream layer refuses them.
+
+### 3.2 The userinfo row: two layers, two different hosts
+
+`admin.localhost@attacker.com` is the most dangerous row in the table, because the layers do not just *format* the authority differently; they disagree about *which host it is*:
+
+- Express says the hostname is the whole string, and the tenant is `admin`.
+- WHATWG URL treats everything before `@` as credentials and says the host is `attacker.com`.
+
+```mermaid
+sequenceDiagram
+    participant A as Attacker
+    participant X as Express app
+    participant U as URL builder (WHATWG)
+    participant T as Tenant store
+    A->>X: Host: admin.localhost@attacker.com
+    X->>T: tenant = req.subdomains[0] = "admin"
+    X->>U: new URL("http://" + host)
+    U-->>X: hostname = "attacker.com"
+    Note over X,U: Tenant logic sees "admin". Link, redirect and callback logic sees "attacker.com".
+```
+
+An application that picks the tenant with one parser and builds password-reset links, OAuth redirects or webhook callbacks with the other will act *as* one host while pointing users *at* another. Go rejects this input outright, which makes it a good example of why "it fails on our stack" says nothing about the next layer.
+
+### 3.3 Encoding and case: the normalizer that runs too late
+
+`admin%2elocalhost` and `ADMIN.LocalHost` show the opposite problem. Express and Go keep the literal bytes, while WHATWG URL decodes and lowercases them into the canonical `admin.localhost`. An allowlist checked against the canonical form, followed by tenant selection on the raw form (or the reverse), passes a check that the selector would have failed.
+
+### 3.4 Duplicate headers: silent collapse
+
+RFC 9112 says a request with more than one `Host` header must be rejected. Go does. Node keeps only the first value. Python exposes both but returns the first from `.get()`. A proxy that routes on the *last* value in front of an application that trusts the *first* is a classic request-routing split.
+
+---
+
+## 4. From Differential to Vulnerability
+
+A row in the atlas becomes a bug when three conditions hold at once:
+
+```mermaid
+graph TD
+    D[Two layers disagree on authority] --> C1{Both layers make a security decision?}
+    C1 -->|no| Safe[Harmless inconsistency]
+    C1 -->|yes| C2{Input reaches both without canonicalization?}
+    C2 -->|no| Safe
+    C2 -->|yes| C3{Decisions are not re-checked against each other?}
+    C3 -->|no| Safe
+    C3 -->|yes| Bug([Authority-confusion vulnerability])
+
+    classDef default fill:#09090b,stroke:#27272a,color:#e4e4e7;
+    classDef danger fill:#1a0f0f,stroke:#ef4444,color:#f87171;
+    classDef ok fill:#0b1410,stroke:#22c55e,color:#bbf7d0;
+    class Bug danger;
+    class Safe ok;
+```
+
+Saltcorn satisfied all three: tenant selection and session authentication both acted on the request; the ambiguous authority reached them unmodified; and nothing checked the authenticated user's tenant against the executing tenant.
+
+---
+
+## 5. Defensive Guidance
+
+1. **Canonicalize once, at the edge, and fail closed.** Reject commas, whitespace, `@`, `/`, `%`, empty labels and duplicate `Host` headers before any identity is derived. Go's behaviour here is a reasonable baseline.
+2. **Derive identity from the canonical value only.** If your code calls more than one parser on the authority, you have more than one identity.
+3. **Never mix raw and canonical forms** between a check and a use.
+4. **Re-assert identity at authorization time:** the principal's tenant must equal the executing tenant.
+5. **Test with the atlas.** The eleven values above make a cheap regression suite for any multi-tenant or host-routed service.
+
+---
+
+## Reproducibility
+
+The lab used one loopback server per stack and a raw-socket probe. Results are specific to the versions listed in Section 1. Parser behaviour changes between releases, and that is itself a reason to re-run the suite whenever a dependency is upgraded.

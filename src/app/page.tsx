@@ -183,6 +183,10 @@ export default async function Home() {
             </a>
           ))}
         </div>
+        <p className="font-mono text-[11px] text-neutral-500 flex items-center gap-2 pt-1">
+          <span className="w-1.5 h-1.5 bg-amber-500/80 rounded-full animate-pulse" />
+          <span>21 further reports in coordinated disclosure across AI agent frameworks, LLM inference servers and MCP tooling.</span>
+        </p>
       </section>
 
       {/* 2. FEATURED RESEARCH SECTION */}
